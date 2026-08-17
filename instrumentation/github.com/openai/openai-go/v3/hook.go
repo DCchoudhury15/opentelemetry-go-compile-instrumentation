@@ -8,6 +8,7 @@ import (
 
 	"github.com/openai/openai-go/v3/option"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
 	"go.opentelemetry.io/otelc/pkg/hook"
@@ -20,9 +21,10 @@ const (
 )
 
 var (
-	logger   = runtime.Logger()
-	tracer   trace.Tracer
-	initOnce sync.Once
+	logger            = runtime.Logger()
+	tracer            trace.Tracer
+	operationDuration metric.Float64Histogram
+	initOnce          sync.Once
 )
 
 type openaiEnabler struct{}
@@ -39,6 +41,25 @@ func initInstrumentation() {
 			instrumentationName,
 			trace.WithInstrumentationVersion(runtime.ModuleVersion()),
 		)
+
+		// gen_ai.client.operation.duration, mirroring the Anthropic
+		// instrumentation. Today OpenAI emits no such metric while Anthropic
+		// does (#709 drift); recording it here is the smallest step toward
+		// the shared adapter emitting it for every provider.
+		meter := otel.GetMeterProvider().Meter(
+			instrumentationName,
+			metric.WithInstrumentationVersion(runtime.ModuleVersion()),
+		)
+		var err error
+		operationDuration, err = meter.Float64Histogram(
+			"gen_ai.client.operation.duration",
+			metric.WithDescription("Duration of GenAI client operations."),
+			metric.WithUnit("s"),
+		)
+		if err != nil {
+			logger.Error("failed to create gen_ai.client.operation.duration histogram", "error", err)
+		}
+
 		logger.Info("OpenAI v3 instrumentation initialized")
 	})
 }

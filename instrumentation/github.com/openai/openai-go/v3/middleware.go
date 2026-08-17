@@ -16,6 +16,7 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
 	otelsemconv "go.opentelemetry.io/otel/semconv/v1.37.0"
 	"go.opentelemetry.io/otel/trace"
 
@@ -168,6 +169,17 @@ func OtelMiddleware() func(*http.Request, func(*http.Request) (*http.Response, e
 		)
 		ctx = runtime.SuppressHTTPClientInstrumentation(ctx)
 		req = req.WithContext(ctx)
+
+		// Record the operation duration on every exit path below (success,
+		// transport error, HTTP error, streaming, non-streaming), mirroring the
+		// Anthropic instrumentation. Registered here so it only fires once a
+		// span exists, never for the pass-through returns above.
+		defer func() {
+			if operationDuration != nil {
+				operationDuration.Record(ctx, time.Since(start).Seconds(),
+					metric.WithAttributes(baseAttrs...))
+			}
+		}()
 
 		resp, err := next(req)
 		if err != nil {
